@@ -15,7 +15,7 @@ const ROLE_LABELS = [
 ];
 // Set BASE_URL to '' when the site is served from the web root,
 // or e.g. '/grading-system' when it lives in a sub-folder.
-const BASE_URL = '/grading_management';
+const BASE_URL = '';
 const ROLE_HOME = [
     'admin'   => BASE_URL . '/admin/',
     'dean'    => BASE_URL . '/dean/',
