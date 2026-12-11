@@ -242,7 +242,21 @@
     </div>
 </div>
 
-@if ($isArchived && $selectedCourse)
+@if ($focusStudent || $reopenedOnly)
+    <div class="alert alert-danger d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-3 small border" style="background:#fff1f2;border-color:#f1cfd4 !important;color:#7f1d1d;">
+        <span>
+            <i class="bi bi-person-check-fill me-1"></i>
+            @if ($focusStudent)
+                <strong>Focused Edit Mode:</strong> Showing only <strong>{{ $focusStudent->last_name }}, {{ $focusStudent->first_name }}</strong> ({{ $focusStudent->student_id }}) approved for editing.
+            @else
+                <strong>Re-opened Grades Mode:</strong> Showing only student grades approved for editing.
+            @endif
+        </span>
+        <a href="{{ route('faculty.grade_entry', ['assignment_id' => $selectedCourse->id]) }}" class="btn btn-sm btn-outline-crimson">
+            Show All Students
+        </a>
+    </div>
+@elseif ($isArchived && $selectedCourse)
     <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-3 small">
         <span>
             <i class="bi bi-archive-fill me-1"></i>
@@ -310,12 +324,14 @@
     <form method="POST" action="{{ route('faculty.grade_sheet.save') }}" id="excelSheetForm">
         @csrf
         <input type="hidden" name="assignment_id" value="{{ $selectedCourse->id }}">
+        <input type="hidden" name="focus_student_id" value="{{ $focusStudent?->id ?? '' }}">
+        <input type="hidden" name="reopened_only" value="{{ $reopenedOnly ? 1 : 0 }}">
         <input type="hidden" name="single_student_id" id="singleStudentId" value="">
         <input type="hidden" name="row_mode" id="rowMode" value="draft">
 
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <div class="d-flex flex-wrap align-items-center gap-2 small">
-                <span class="text-muted"><i class="bi bi-pencil-square me-1"></i>Click any header title or <strong>%</strong> weight below to edit it.</span>
+                <span class="text-muted"><i class="bi bi-pencil-square me-1"></i>Click <span class="badge bg-light text-dark border">E</span> / <span class="badge bg-light text-dark border">Q</span> / <span class="badge bg-light text-dark border">A</span> to enter Score &amp; Items, or click any header to edit.</span>
                 <span class="badge bg-success-subtle text-success" id="sumTermBadge">Terms: 100%</span>
                 <span class="badge bg-success-subtle text-success" id="sumMtBadge">MT: 100%</span>
                 <span class="badge bg-success-subtle text-success" id="sumFtBadge">FT: 100%</span>
@@ -437,6 +453,8 @@
                             <div class="text-muted" style="font-size:0.70rem;">
                                 {{ $s->student_id }} &middot; {{ $s->course }}
                             </div>
+                            <input type="hidden" name="rows[{{ $s->id }}][mt_exams]" id="mt_exams_{{ $s->id }}" value='@json($row["mt_exams"])'>
+                            <input type="hidden" name="rows[{{ $s->id }}][ft_exams]" id="ft_exams_{{ $s->id }}" value='@json($row["ft_exams"])'>
                             <input type="hidden" name="rows[{{ $s->id }}][mt_quizzes]" id="mt_quizzes_{{ $s->id }}" value='@json($row["mt_quizzes"])'>
                             <input type="hidden" name="rows[{{ $s->id }}][ft_quizzes]" id="ft_quizzes_{{ $s->id }}" value='@json($row["ft_quizzes"])'>
                             <input type="hidden" name="rows[{{ $s->id }}][mt_assigns]" id="mt_assigns_{{ $s->id }}" value='@json($row["mt_assigns"])'>
@@ -445,11 +463,20 @@
 
                         {{-- Midterm --}}
                         <td class="excel-cell">
-                            <input type="number" step="0.01" min="0" max="100" data-col="0"
-                                   name="rows[{{ $s->id }}][mt_exam]"
-                                   value="{{ $g ? number_format((float)$g->mt_exam, 2, '.', '') : '' }}"
-                                   placeholder="0-100" {{ $locked ? 'disabled' : '' }}
-                                   class="excel-input calc-input" oninput="recalcRow({{ $s->id }})">
+                            <div class="excel-cell-btn">
+                                <input type="number" step="0.01" min="0" max="100" data-col="0"
+                                       id="mt_exam_{{ $s->id }}"
+                                       name="rows[{{ $s->id }}][mt_exam]"
+                                       value="{{ $row['mt_exam_pct'] !== null ? number_format((float)$row['mt_exam_pct'], 2, '.', '') : '' }}"
+                                       placeholder="0-100" {{ $locked ? 'disabled' : '' }}
+                                       class="excel-input calc-input" oninput="clearItemized({{ $s->id }}, 'mt', 'exams'); recalcRow({{ $s->id }})">
+                                @if (!$locked)
+                                    <button type="button" class="btn-item-edit" title="Enter MT Exam Score & Items"
+                                            onclick="openItemsModal({{ $s->id }}, 'mt', 'exams', '{{ e($s->last_name . ', ' . $s->first_name) }}')">
+                                        E<span class="ms-1" id="mt_e_cnt_{{ $s->id }}">{{ count($row['mt_exams']) ?: '' }}</span>
+                                    </button>
+                                @endif
+                            </div>
                         </td>
                         <td class="excel-cell">
                             <div class="excel-cell-btn">
@@ -496,11 +523,20 @@
 
                         {{-- Final Term --}}
                         <td class="excel-cell">
-                            <input type="number" step="0.01" min="0" max="100" data-col="4"
-                                   name="rows[{{ $s->id }}][ft_exam]"
-                                   value="{{ $g ? number_format((float)$g->ft_exam, 2, '.', '') : '' }}"
-                                   placeholder="0-100" {{ $locked ? 'disabled' : '' }}
-                                   class="excel-input calc-input" oninput="recalcRow({{ $s->id }})">
+                            <div class="excel-cell-btn">
+                                <input type="number" step="0.01" min="0" max="100" data-col="4"
+                                       id="ft_exam_{{ $s->id }}"
+                                       name="rows[{{ $s->id }}][ft_exam]"
+                                       value="{{ $row['ft_exam_pct'] !== null ? number_format((float)$row['ft_exam_pct'], 2, '.', '') : '' }}"
+                                       placeholder="0-100" {{ $locked ? 'disabled' : '' }}
+                                       class="excel-input calc-input" oninput="clearItemized({{ $s->id }}, 'ft', 'exams'); recalcRow({{ $s->id }})">
+                                @if (!$locked)
+                                    <button type="button" class="btn-item-edit" title="Enter FT Exam Score & Items"
+                                            onclick="openItemsModal({{ $s->id }}, 'ft', 'exams', '{{ e($s->last_name . ', ' . $s->first_name) }}')">
+                                        E<span class="ms-1" id="ft_e_cnt_{{ $s->id }}">{{ count($row['ft_exams']) ?: '' }}</span>
+                                    </button>
+                                @endif
+                            </div>
                         </td>
                         <td class="excel-cell">
                             <div class="excel-cell-btn">
@@ -607,7 +643,8 @@
     </form>
 @endif
 
-{{-- Enrolled Students Roster (Subject-specific) --}}
+{{-- Enrolled Students Roster (Subject-specific, hidden in focused single-student edit mode) --}}
+@if (!$focusStudent && !$reopenedOnly)
 <div class="card card-crimson overflow-hidden">
     <div class="card-header card-header-crimson d-flex justify-content-between align-items-center py-3 px-4">
         <span><i class="bi bi-people-fill me-2"></i>Students Enrolled in {{ $selectedCourse?->subject_code ?? 'Subject' }} ({{ $students->count() }})</span>
@@ -661,6 +698,7 @@
         </table>
     </div>
 </div>
+@endif
 
 {{-- Add Existing Student to Subject Modal --}}
 @if ($selectedCourse && !$isArchived)
@@ -788,7 +826,7 @@
             <div class="modal-body">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <span class="small text-muted" id="itemsModalStudent"></span>
-                    <button type="button" class="btn btn-sm btn-outline-crimson" onclick="addModalItemRow()">+ Add Row</button>
+                    <button type="button" class="btn btn-sm btn-outline-crimson" id="itemsModalAddBtn" onclick="addModalItemRow()">+ Add Row</button>
                 </div>
                 <div id="itemsModalRows" class="vstack gap-2"></div>
             </div>
@@ -932,8 +970,8 @@ function deleteGradeRow(gid) {
 
 function clearItemized(sid, term, kind) {
     document.getElementById(`${term}_${kind}_${sid}`).value = '[]';
-    const badgeId = `${term}_${kind === 'quizzes' ? 'q' : 'a'}_cnt_${sid}`;
-    const el = document.getElementById(badgeId);
+    const badgeChar = kind === 'exams' ? 'e' : (kind === 'quizzes' ? 'q' : 'a');
+    const el = document.getElementById(`${term}_${badgeChar}_cnt_${sid}`);
     if (el) el.textContent = '';
 }
 
@@ -950,9 +988,15 @@ function openSheetPermModal(gradeId, label) {
 
 function openItemsModal(sid, term, kind, studentName) {
     modalCtx = { sid, term, kind };
-    const titlePrefix = term.toUpperCase() + ' ' + (kind === 'quizzes' ? 'Quizzes (15%)' : 'Assignments / Att (5%)');
-    document.getElementById('itemsModalTitle').textContent = titlePrefix;
+    const w = getWeights();
+    const titleLabel = kind === 'exams'
+        ? `Major Exam (${term === 'mt' ? w.mt_exam : w.ft_exam}%)`
+        : (kind === 'quizzes'
+            ? `Quizzes (${term === 'mt' ? w.mt_quiz : w.ft_quiz}%)`
+            : `Assignments / Att (${term === 'mt' ? w.mt_assign : w.ft_assign}%)`);
+    document.getElementById('itemsModalTitle').textContent = `${term.toUpperCase()} ${titleLabel}`;
     document.getElementById('itemsModalStudent').textContent = studentName;
+    document.getElementById('itemsModalAddBtn').classList.toggle('d-none', kind === 'exams');
 
     let items = [];
     try {
@@ -963,6 +1007,8 @@ function openItemsModal(sid, term, kind, studentName) {
     box.innerHTML = '';
     if (items.length === 0) {
         addModalItemRow();
+    } else if (kind === 'exams') {
+        addModalItemRow(items[0]);
     } else {
         items.forEach(item => addModalItemRow(item));
     }
@@ -973,28 +1019,35 @@ function openItemsModal(sid, term, kind, studentName) {
 function addModalItemRow(item = null) {
     const box = document.getElementById('itemsModalRows');
     const idx = box.children.length + 1;
-    const isQuiz = modalCtx.kind === 'quizzes';
-    const defaultName = `${modalCtx.term.toUpperCase()} ${isQuiz ? 'Quiz' : 'Assign'} ${idx}`;
+    const isExam = modalCtx.kind === 'exams';
+    const usesItems = modalCtx.kind === 'quizzes' || isExam;
+    const defaultName = isExam
+        ? `${modalCtx.term.toUpperCase()} Major Exam`
+        : `${modalCtx.term.toUpperCase()} ${modalCtx.kind === 'quizzes' ? 'Quiz' : 'Assign'} ${idx}`;
+    const removeBtn = isExam
+        ? ''
+        : `<button type="button" class="btn btn-sm btn-outline-danger" onclick="this.parentElement.remove(); updateModalAvg();">&times;</button>`;
     const div = document.createElement('div');
     div.className = 'd-flex gap-2 align-items-center item-modal-row';
-    div.innerHTML = isQuiz
+    div.innerHTML = usesItems
         ? `<input type="text" class="form-control form-control-sm item-name" value="${(item?.name ?? defaultName).replace(/"/g, '&quot;')}">
            <input type="number" step="0.01" min="0" class="form-control form-control-sm item-score" style="width:95px" placeholder="Score" value="${item?.score ?? ''}" oninput="updateModalAvg()">
            <input type="number" step="0.01" min="1" class="form-control form-control-sm item-total" style="width:95px" placeholder="Items" value="${item?.total ?? 100}" oninput="updateModalAvg()">
-           <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.parentElement.remove(); updateModalAvg();">&times;</button>`
+           ${removeBtn}`
         : `<input type="text" class="form-control form-control-sm item-name" value="${(item?.name ?? defaultName).replace(/"/g, '&quot;')}">
            <input type="number" step="0.01" min="0" max="100" class="form-control form-control-sm item-score" style="width:120px" placeholder="Score %" value="${item?.score ?? ''}" oninput="updateModalAvg()">
-           <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.parentElement.remove(); updateModalAvg();">&times;</button>`;
+           ${removeBtn}`;
     box.appendChild(div);
 }
 
 function updateModalAvg() {
     const rows = document.querySelectorAll('#itemsModalRows .item-modal-row');
+    const usesItems = modalCtx.kind === 'quizzes' || modalCtx.kind === 'exams';
     let sum = 0, count = 0;
     rows.forEach(r => {
         const s = r.querySelector('.item-score')?.value;
         if (s === '' || s === undefined) return;
-        if (modalCtx.kind === 'quizzes') {
+        if (usesItems) {
             const t = Math.max(1, parseFloat(r.querySelector('.item-total')?.value || 100));
             sum += clamp100((parseFloat(s) / t) * 100);
         } else {
@@ -1003,19 +1056,21 @@ function updateModalAvg() {
         count++;
     });
     const avg = count ? (sum / count) : 0;
-    document.getElementById('itemsModalAvg').textContent = `Average: ${avg.toFixed(2)}%`;
+    const prefix = modalCtx.kind === 'exams' ? 'Percentage' : 'Average';
+    document.getElementById('itemsModalAvg').textContent = `${prefix}: ${avg.toFixed(2)}%`;
     return avg;
 }
 
 function applyItemsModal() {
     const { sid, term, kind } = modalCtx;
+    const usesItems = kind === 'quizzes' || kind === 'exams';
     const rows = document.querySelectorAll('#itemsModalRows .item-modal-row');
     const data = [];
     rows.forEach((r, idx) => {
         const s = r.querySelector('.item-score')?.value;
         if (s === '' || s === undefined) return;
         const name = r.querySelector('.item-name')?.value?.trim() || `${term.toUpperCase()} Item ${idx + 1}`;
-        if (kind === 'quizzes') {
+        if (usesItems) {
             const total = Math.max(1, parseFloat(r.querySelector('.item-total')?.value || 100));
             data.push({ name, score: Math.min(total, Math.max(0, parseFloat(s))), total });
         } else {
@@ -1025,11 +1080,13 @@ function applyItemsModal() {
 
     const avg = updateModalAvg();
     document.getElementById(`${term}_${kind}_${sid}`).value = JSON.stringify(data);
-    const cellId = kind === 'quizzes' ? `${term}_quiz_pct_${sid}` : `${term}_assign_att_${sid}`;
+    const cellId = kind === 'exams'
+        ? `${term}_exam_${sid}`
+        : (kind === 'quizzes' ? `${term}_quiz_pct_${sid}` : `${term}_assign_att_${sid}`);
     document.getElementById(cellId).value = data.length ? avg.toFixed(2) : '';
 
-    const badgeId = `${term}_${kind === 'quizzes' ? 'q' : 'a'}_cnt_${sid}`;
-    const el = document.getElementById(badgeId);
+    const badgeChar = kind === 'exams' ? 'e' : (kind === 'quizzes' ? 'q' : 'a');
+    const el = document.getElementById(`${term}_${badgeChar}_cnt_${sid}`);
     if (el) el.textContent = data.length || '';
 
     recalcRow(sid);

@@ -70,7 +70,7 @@
                         <div class="p-2 rounded bg-light border text-secondary">{{ $comp->message }}</div>
                         @if ($cg && $cg->isEditableByFaculty() && $asg)
                             <div>
-                                <a href="{{ route('faculty.grade_entry', ['assignment_id' => $asg->id]) }}" class="btn btn-sm btn-crimson">
+                                <a href="{{ route('faculty.grade_entry', ['assignment_id' => $asg->id, 'student_id' => $cg->student_id]) }}" class="btn btn-sm btn-crimson">
                                     Edit Re-opened Grade
                                 </a>
                             </div>
@@ -118,7 +118,7 @@
                             </span>
                             @if ($er->status === 'approved' && $eg?->isEditableByFaculty() && $asg)
                                 <div class="mt-1">
-                                    <a href="{{ route('faculty.grade_entry', ['assignment_id' => $asg->id]) }}" class="btn btn-sm btn-crimson py-0 px-2">Open Sheet</a>
+                                    <a href="{{ route('faculty.grade_entry', ['assignment_id' => $asg->id, 'student_id' => $eg->student_id]) }}" class="btn btn-sm btn-crimson py-0 px-2">Open Sheet</a>
                                 </div>
                             @endif
                         </div>
@@ -185,7 +185,7 @@
                             <td class="px-4 py-3 text-end text-nowrap">
                                 @if ($g->isEditableByFaculty())
                                     @if ($asg)
-                                        <a href="{{ route('faculty.grade_entry', ['assignment_id' => $asg->id]) }}" class="btn btn-sm btn-outline-crimson me-1">Edit</a>
+                                        <a href="{{ route('faculty.grade_entry', $g->is_reopened ? ['assignment_id' => $asg->id, 'student_id' => $g->student_id] : ['assignment_id' => $asg->id]) }}" class="btn btn-sm btn-outline-crimson me-1">Edit</a>
                                     @endif
                                     <form method="POST" action="{{ route('faculty.grades.submit', $g->id) }}" class="d-inline">
                                         @csrf

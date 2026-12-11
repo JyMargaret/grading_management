@@ -163,7 +163,7 @@
                 </div>
                 <div class="d-flex flex-wrap gap-2 no-print">
                     @if (!$isAdmin && $hasReopened)
-                        <a href="{{ route('faculty.grade_entry', ['assignment_id' => $selectedFile->id]) }}" class="btn btn-sm btn-crimson">
+                        <a href="{{ route('faculty.grade_entry', ['assignment_id' => $selectedFile->id, 'reopened_only' => 1]) }}" class="btn btn-sm btn-crimson">
                             <i class="bi bi-pencil-square me-1"></i>Edit Re-opened Grades
                         </a>
                     @endif
@@ -235,7 +235,7 @@
                                     @endif
                                 @else
                                     @if ($g && $g->is_reopened && in_array($g->status, ['draft', 'rejected'], true))
-                                        <a href="{{ route('faculty.grade_entry', ['assignment_id' => $selectedFile->id]) }}" class="btn btn-sm btn-crimson py-0 px-2">Edit Now</a>
+                                        <a href="{{ route('faculty.grade_entry', ['assignment_id' => $selectedFile->id, 'student_id' => $s->id]) }}" class="btn btn-sm btn-crimson py-0 px-2">Edit Now</a>
                                     @elseif ($g && $pendingPerm)
                                         <span class="badge bg-warning text-dark">Pending Perm</span>
                                     @elseif ($g)

@@ -54,6 +54,11 @@ class Grade extends Model
         return $this->hasMany(GradeQuiz::class, 'grade_id')->orderBy('id');
     }
 
+    public function exams(): HasMany
+    {
+        return $this->hasMany(GradeExam::class, 'grade_id')->orderBy('id');
+    }
+
     public function assignments(): HasMany
     {
         return $this->hasMany(GradeAssignment::class, 'grade_id')->orderBy('id');

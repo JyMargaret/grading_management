@@ -57,7 +57,7 @@ class DashboardController extends Controller
         }
 
         // Approved grades across all semesters + full breakdown payloads
-        $rows = Grade::with(['period', 'faculty', 'quizzes', 'assignments'])
+        $rows = Grade::with(['period', 'faculty', 'exams', 'quizzes', 'assignments'])
             ->where('student_id', $sfk)
             ->where('status', 'approved')
             ->get()
@@ -73,6 +73,16 @@ class DashboardController extends Controller
             $ca = $allAssignments->get("{$g->faculty_id}|{$g->subject_code}|{$g->period_id}");
             $cfg = GradeComponent::forAssignment($ca?->id ?? 0);
 
+            $mtExams = $g->exams->where('term', 'MT')->values()->map(fn ($e) => [
+                'name' => $e->exam_name,
+                'score' => (float)$e->score,
+                'total' => (float)$e->total,
+            ])->all();
+            $ftExams = $g->exams->where('term', 'FT')->values()->map(fn ($e) => [
+                'name' => $e->exam_name,
+                'score' => (float)$e->score,
+                'total' => (float)$e->total,
+            ])->all();
             $mtQuizzes = $g->quizzes->where('term', 'MT')->values()->map(fn ($q) => [
                 'name' => $q->quiz_name,
                 'score' => (float)$q->score,
@@ -103,6 +113,7 @@ class DashboardController extends Controller
                     'lab' => (float)$g->mt_lab_project,
                     'assign_avg' => (float)$g->mt_assign_att,
                     'grade' => (float)$g->mt_grade,
+                    'exams' => $mtExams,
                     'quizzes' => $mtQuizzes,
                     'assigns' => $mtAssigns,
                 ],
@@ -112,6 +123,7 @@ class DashboardController extends Controller
                     'lab' => (float)$g->ft_lab_project,
                     'assign_avg' => (float)$g->ft_assign_att,
                     'grade' => (float)$g->ft_grade,
+                    'exams' => $ftExams,
                     'quizzes' => $ftQuizzes,
                     'assigns' => $ftAssigns,
                 ],

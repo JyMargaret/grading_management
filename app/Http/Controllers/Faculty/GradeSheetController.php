@@ -10,6 +10,7 @@ use App\Models\Grade;
 use App\Models\GradeAssignment;
 use App\Models\GradeComponent;
 use App\Models\GradeEditRequest;
+use App\Models\GradeExam;
 use App\Models\GradeQuiz;
 use App\Models\Student;
 use App\Services\ExcelWorkbookExporter;
@@ -59,7 +60,7 @@ class GradeSheetController extends Controller
 
         $gradesByStudent = collect();
         if ($selectedCourse) {
-            $gradesByStudent = Grade::with(['quizzes', 'assignments', 'period'])
+            $gradesByStudent = Grade::with(['exams', 'quizzes', 'assignments', 'period'])
                 ->where('faculty_id', $me)
                 ->where('subject_code', $selectedCourse->subject_code)
                 ->where('period_id', $selectedCourse->period_id)
@@ -81,6 +82,18 @@ class GradeSheetController extends Controller
                 : ($grade === null || in_array($grade->status, ['draft', 'rejected'], true));
 
             $locked = !$canEdit;
+
+            $mtExams = $grade ? $grade->exams->where('term', 'MT')->values()->map(fn ($e) => [
+                'name' => $e->exam_name,
+                'score' => (float)$e->score,
+                'total' => (float)$e->total,
+            ])->all() : [];
+
+            $ftExams = $grade ? $grade->exams->where('term', 'FT')->values()->map(fn ($e) => [
+                'name' => $e->exam_name,
+                'score' => (float)$e->score,
+                'total' => (float)$e->total,
+            ])->all() : [];
 
             $mtQuizzes = $grade ? $grade->quizzes->where('term', 'MT')->values()->map(fn ($q) => [
                 'name' => $q->quiz_name,
@@ -104,6 +117,13 @@ class GradeSheetController extends Controller
                 'score' => (float)$a->score,
             ])->all() : [];
 
+            $mtExamPct = count($mtExams)
+                ? GradeCalculator::avgPercentage(array_column($mtExams, 'score'), array_column($mtExams, 'total'))
+                : ($grade ? (float)$grade->mt_exam : null);
+            $ftExamPct = count($ftExams)
+                ? GradeCalculator::avgPercentage(array_column($ftExams, 'score'), array_column($ftExams, 'total'))
+                : ($grade ? (float)$grade->ft_exam : null);
+
             $mtQuizPct = count($mtQuizzes)
                 ? GradeCalculator::avgPercentage(array_column($mtQuizzes, 'score'), array_column($mtQuizzes, 'total'))
                 : null;
@@ -116,6 +136,10 @@ class GradeSheetController extends Controller
                 'grade' => $grade,
                 'locked' => $locked,
                 'pending_edit' => $grade && in_array($grade->id, $pendingEditGradeIds, true),
+                'mt_exam_pct' => $mtExamPct,
+                'ft_exam_pct' => $ftExamPct,
+                'mt_exams' => $mtExams,
+                'ft_exams' => $ftExams,
                 'mt_quiz_pct' => $mtQuizPct,
                 'ft_quiz_pct' => $ftQuizPct,
                 'mt_quizzes' => $mtQuizzes,
@@ -125,9 +149,19 @@ class GradeSheetController extends Controller
             ];
         });
 
+        $focusStudentId = $request->filled('student_id') ? (int)$request->query('student_id') : null;
+        $reopenedOnly = $request->boolean('reopened_only');
+
         $components = $selectedCourse
             ? GradeComponent::forAssignment($selectedCourse->id)
             : GradeComponent::DEFAULTS;
+
+        if ($focusStudentId !== null) {
+            $sheetRows = $sheetRows->filter(fn ($r) => (int)$r['student']->id === $focusStudentId)->values();
+        } elseif ($reopenedOnly) {
+            $sheetRows = $sheetRows->filter(fn ($r) => !$r['locked'])->values();
+        }
+        $focusStudent = $focusStudentId !== null ? ($sheetRows->first()['student'] ?? null) : null;
 
         return view('faculty.grade_entry', [
             'courses' => $activeCourses,
@@ -138,6 +172,8 @@ class GradeSheetController extends Controller
             'availableStudents' => $availableStudents,
             'sheetRows' => $sheetRows,
             'components' => $components,
+            'focusStudent' => $focusStudent,
+            'reopenedOnly' => $reopenedOnly,
         ]);
     }
 
@@ -267,6 +303,10 @@ class GradeSheetController extends Controller
 
                 $terms = [];
                 foreach (['mt', 'ft'] as $t) {
+                    $exams = json_decode((string)($row["{$t}_exams"] ?? '[]'), true);
+                    if (!is_array($exams)) {
+                        $exams = [];
+                    }
                     $quizzes = json_decode((string)($row["{$t}_quizzes"] ?? '[]'), true);
                     if (!is_array($quizzes)) {
                         $quizzes = [];
@@ -276,10 +316,14 @@ class GradeSheetController extends Controller
                         $assigns = [];
                     }
 
-                    $quizItems = $this->normalizeQuizItems($quizzes, $row["{$t}_quiz_pct"] ?? null, strtoupper($t));
+                    $examItems = $this->normalizeScoredItems($exams, $row["{$t}_exam"] ?? null, strtoupper($t), 'Exam');
+                    $quizItems = $this->normalizeScoredItems($quizzes, $row["{$t}_quiz_pct"] ?? null, strtoupper($t), 'Quiz');
                     $assignItems = $this->normalizeAssignItems($assigns, $row["{$t}_assign_att"] ?? null, strtoupper($t));
 
-                    $exam = GradeCalculator::clamp100($row["{$t}_exam"] ?? 0);
+                    $exam = GradeCalculator::avgPercentage(
+                        array_column($examItems, 'score'),
+                        array_column($examItems, 'total')
+                    );
                     $lab = GradeCalculator::clamp100($row["{$t}_lab_project"] ?? 0);
                     $quizPct = GradeCalculator::avgPercentage(
                         array_column($quizItems, 'score'),
@@ -302,6 +346,7 @@ class GradeSheetController extends Controller
                             $cfg["{$t}_lab"]['weight'],
                             $cfg["{$t}_assign"]['weight']
                         ),
+                        'exam_items' => $examItems,
                         'quiz_items' => $quizItems,
                         'assign_items' => $assignItems,
                     ];
@@ -340,6 +385,7 @@ class GradeSheetController extends Controller
                 if ($existing) {
                     $existing->update($payload);
                     $grade = $existing;
+                    GradeExam::where('grade_id', $grade->id)->delete();
                     GradeQuiz::where('grade_id', $grade->id)->delete();
                     GradeAssignment::where('grade_id', $grade->id)->delete();
                 } else {
@@ -348,6 +394,15 @@ class GradeSheetController extends Controller
 
                 foreach (['mt', 'ft'] as $t) {
                     $TT = strtoupper($t);
+                    foreach ($terms[$t]['exam_items'] as $eItem) {
+                        GradeExam::create([
+                            'grade_id' => $grade->id,
+                            'term' => $TT,
+                            'exam_name' => $eItem['name'],
+                            'score' => $eItem['score'],
+                            'total' => $eItem['total'],
+                        ]);
+                    }
                     foreach ($terms[$t]['quiz_items'] as $qItem) {
                         GradeQuiz::create([
                             'grade_id' => $grade->id,
@@ -377,13 +432,20 @@ class GradeSheetController extends Controller
             }
         });
 
+        $redirectParams = ['assignment_id' => $course->id];
+        if ($request->filled('focus_student_id')) {
+            $redirectParams['student_id'] = (int)$request->input('focus_student_id');
+        } elseif ($request->boolean('reopened_only')) {
+            $redirectParams['reopened_only'] = 1;
+        }
+
         if ($singleStudentId !== null && $skippedLocked > 0 && $savedCount === 0) {
-            return redirect()->route('faculty.grade_entry', ['assignment_id' => $course->id])
+            return redirect()->route('faculty.grade_entry', $redirectParams)
                 ->with('err', 'This grade sheet is locked or archived. Request permission from the Dean or Admin to edit it.');
         }
 
         if ($savedCount === 0) {
-            return redirect()->route('faculty.grade_entry', ['assignment_id' => $course->id])
+            return redirect()->route('faculty.grade_entry', $redirectParams)
                 ->with('err', 'No open rows had scores to save.');
         }
 
@@ -391,7 +453,7 @@ class GradeSheetController extends Controller
             ? 'Grade saved and submitted to the Dean for approval.'
             : "Saved {$savedCount} grade row(s) in the Excel grading sheet.";
 
-        return redirect()->route('faculty.grade_entry', ['assignment_id' => $course->id])
+        return redirect()->route('faculty.grade_entry', $redirectParams)
             ->with('ok', $msg);
     }
 
@@ -552,7 +614,7 @@ class GradeSheetController extends Controller
                 return true;
             }
         }
-        foreach (['mt_quizzes', 'ft_quizzes', 'mt_assigns', 'ft_assigns'] as $k) {
+        foreach (['mt_exams', 'ft_exams', 'mt_quizzes', 'ft_quizzes', 'mt_assigns', 'ft_assigns'] as $k) {
             $decoded = json_decode((string)($row[$k] ?? '[]'), true);
             if (is_array($decoded) && count($decoded) > 0) {
                 return true;
@@ -561,19 +623,19 @@ class GradeSheetController extends Controller
         return false;
     }
 
-    private function normalizeQuizItems(array $items, mixed $fallbackPct, string $term): array
+    private function normalizeScoredItems(array $items, mixed $fallbackPct, string $term, string $label): array
     {
         $clean = [];
         foreach ($items as $i => $item) {
             $total = max(1.0, (float)($item['total'] ?? 100));
             $score = min($total, max(0.0, (float)($item['score'] ?? 0)));
-            $name = trim((string)($item['name'] ?? '')) ?: "{$term} Quiz " . ($i + 1);
+            $name = trim((string)($item['name'] ?? '')) ?: "{$term} {$label} " . ($i + 1);
             $clean[] = ['name' => $name, 'score' => round($score, 2), 'total' => round($total, 2)];
         }
 
         if (empty($clean) && $fallbackPct !== null && trim((string)$fallbackPct) !== '') {
             $clean[] = [
-                'name' => "{$term} Quiz Average",
+                'name' => "{$term} {$label}",
                 'score' => round(GradeCalculator::clamp100($fallbackPct), 2),
                 'total' => 100.00,
             ];
